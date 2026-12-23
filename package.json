@@ -1,0 +1,11 @@
+{
+  "name": "my1-t08-passkey",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^13.1.1"
+  }
+}
