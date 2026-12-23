@@ -250,6 +250,23 @@
       <div class="proof-text" id="proofText" aria-live="polite"></div>
     </section>
 
+    <section id="privateArea" style="margin-top:16px;padding:16px;border:2px dashed #94a3b8;border-radius:12px">
+      <h2>비공개 영역 (패스키 전용)</h2>
+      <p>아래 내용은 가상으로 만든 연습용 데이터이며 실제 개인정보가 아닙니다. 위쪽 공개 소개는 로그인 없이 볼 수 있습니다.</p>
+      <div id="pkOut" aria-live="polite">로그인하지 않았습니다. 비공개 내용은 표시되지 않습니다.</div>
+      <div id="pkGuest">
+        <label>이름(영문 소문자·숫자 3~20자) <input id="pkName" autocomplete="username webauthn"></label>
+        <button id="pkReg" type="button">패스키로 가입</button>
+        <button id="pkLogin" type="button">패스키로 로그인</button>
+      </div>
+      <div id="pkUser" hidden>
+        <button id="pkAdd" type="button">패스키 추가 등록</button>
+        <button id="pkLogout" type="button">로그아웃</button>
+        <h3>내 패스키</h3><ul id="pkList"></ul>
+        <h3>비공개 메모</h3><ul id="pkNotes"></ul>
+      </div>
+    </section>
+
     <footer>
       로그인 없이 누구나 열람 가능한 자기소개 페이지
     </footer>
@@ -267,6 +284,43 @@
         btn.click();
       }
     });
+  </script>
+  <script>
+    (function () {
+      const $ = (id) => document.getElementById(id);
+      const b2u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      const u2b = (buf) => btoa(String.fromCharCode.apply(null, new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const api = async (action, body) => { const r = await fetch("/api/passkey?action=" + action, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined, credentials: "same-origin" }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
+      const say = (m) => { $("pkOut").textContent = m; };
+      function li(parent, text, extra) { const e = document.createElement("li"); e.textContent = text; if (extra) e.appendChild(extra); parent.appendChild(e); }
+      async function refresh() {
+        try {
+          const s = await api("session"); const n = await api("private-notes");
+          $("pkGuest").hidden = true; $("pkUser").hidden = false; say("로그인됨: " + s.username);
+          $("pkList").textContent = ""; s.passkeys.forEach((p) => { const b = document.createElement("button"); b.type = "button"; b.textContent = "삭제"; b.onclick = async () => { try { const r = await api("delete-passkey", { id: p.id }); say("삭제됨. 남은 패스키 " + r.remaining + "개" + (r.remaining === 0 ? " (패스키가 없으면 다시 로그인할 수 없습니다)" : "")); refresh(); } catch (e) { say("삭제 실패: " + e.message); } }; li($("pkList"), p.name + " · " + String(p.created_at).slice(0, 10) + " ", b); });
+          $("pkNotes").textContent = ""; n.notes.forEach((x) => li($("pkNotes"), x.title + ": " + x.body));
+        } catch (e) { $("pkGuest").hidden = false; $("pkUser").hidden = true; $("pkNotes").textContent = ""; }
+      }
+      async function register(username) {
+        const opts = await api("register-start", { username });
+        let cred; try { cred = await navigator.credentials.create({ publicKey: Object.assign({}, opts, { challenge: b2u(opts.challenge), user: Object.assign({}, opts.user, { id: b2u(opts.user.id) }), excludeCredentials: (opts.excludeCredentials || []).map((c) => Object.assign({}, c, { id: b2u(c.id) })) }) }); } catch (e) { say("등록을 취소했습니다. 서버에는 아무것도 저장되지 않았습니다."); return; }
+        const name = prompt("패스키 이름", "내 패스키") || "패스키";
+        const credential = { id: cred.id, rawId: u2b(cred.rawId), type: cred.type, clientExtensionResults: cred.getClientExtensionResults(), response: { clientDataJSON: u2b(cred.response.clientDataJSON), attestationObject: u2b(cred.response.attestationObject), transports: cred.response.getTransports ? cred.response.getTransports() : [] } };
+        await api("register-finish", { credential, name }); say("패스키 등록 완료"); refresh();
+      }
+      $("pkReg").onclick = () => register($("pkName").value).catch((e) => say("가입 실패: " + e.message));
+      $("pkAdd").onclick = () => register("").catch((e) => say("등록 실패: " + e.message));
+      $("pkLogin").onclick = async () => {
+        try {
+          const opts = await api("login-start", {});
+          let a; try { a = await navigator.credentials.get({ publicKey: Object.assign({}, opts, { challenge: b2u(opts.challenge), allowCredentials: (opts.allowCredentials || []).map((c) => Object.assign({}, c, { id: b2u(c.id) })) }) }); } catch (e) { say("로그인을 취소했습니다."); return; }
+          const credential = { id: a.id, rawId: u2b(a.rawId), type: a.type, clientExtensionResults: a.getClientExtensionResults(), response: { clientDataJSON: u2b(a.response.clientDataJSON), authenticatorData: u2b(a.response.authenticatorData), signature: u2b(a.response.signature), userHandle: a.response.userHandle ? u2b(a.response.userHandle) : undefined } };
+          await api("login-finish", { credential }); refresh();
+        } catch (e) { say("로그인 실패: " + e.message); }
+      };
+      $("pkLogout").onclick = async () => { await api("logout", {}); say("로그아웃했습니다."); refresh(); };
+      refresh().then(() => { if (!$("pkGuest").hidden) say("로그인하지 않았습니다. 비공개 내용은 표시되지 않습니다."); });
+    })();
   </script>
 </body>
 </html>
